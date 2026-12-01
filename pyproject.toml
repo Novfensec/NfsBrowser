@@ -9,9 +9,9 @@ authors = [
 requires-python = ">=3.13"
 dependencies = [
     "carbonkivy",
-    "kivy>=2.3.1",
+    "kivy==2.3.1",
     "nfswebview",
-    "pyjnius>=1.7.0",
+    "pyjnius==1.7.0",
 ]
 
 [project.scripts]
@@ -29,7 +29,7 @@ dev = [
 [tool.uv.sources]
 ksproject = { git = "https://github.com/kivy-school/ksproject", rev = "master" }
 carbonkivy = { git = "https://github.com/CarbonKivy/CarbonKivy", rev = "master" }
-nfswebview = { git = "https://github.com/novfensec/nfswebview", rev = "new" }
+nfswebview = { git = "https://github.com/novfensec/nfswebview", rev = "master" }
 
 [tool.uv]
 index-strategy = "unsafe-best-match"
@@ -52,7 +52,7 @@ bootstrap = "kivy"
 package_name = "com.novfensec.nfsbrowser"
 
 # version_name = "0.1" # change when you want to release a very new version
-version_code = 13 # keep increasing to make an update to existing version_name (bug fixes/security releases)
+version_code = 15 # keep increasing to make an update to existing version_name (bug fixes/security releases)
 
 icon = "src/nfsbrowser/data/nfswebview512.png"
 presplash_color = "#000000"
@@ -70,7 +70,20 @@ gradle_plugins = [
     # 'id("com.google.gms.google-services") version "4.4.2" apply false'
 ]
 permissions = [
-# perms
+    "INTERNET",
+    "ACCESS_NETWORK_STATE",
+    "CAMERA",
+    "RECORD_AUDIO",
+    "MODIFY_AUDIO_SETTINGS",
+    "ACCESS_FINE_LOCATION",
+    "ACCESS_COARSE_LOCATION",
+    "READ_EXTERNAL_STORAGE",
+    "WRITE_EXTERNAL_STORAGE",
+    "READ_MEDIA_IMAGES",
+    "READ_MEDIA_VIDEO",
+    "READ_MEDIA_AUDIO",
+    "POST_NOTIFICATIONS",
+    "WAKE_LOCK",
 ]
 
 api = 36

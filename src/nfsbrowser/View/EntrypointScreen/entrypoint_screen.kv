@@ -24,6 +24,7 @@
                 manager_screens: manager_screens
 
         CTabHeaderCircular:
+            id: tab_header
             tab_manager: manager_screens
             adaptive: [True, True]
             pos_hint: {"center_x": 0.5}
@@ -45,7 +46,8 @@
                 icon: "arrow--right"
                 font_size: plex_14
                 adaptive: [True, True]
-                    app.current_webview.go_forward()
+                on_press:
+                    root.go_forward()
 
             CTabHeaderItem:
                 icon: "home"
@@ -54,14 +56,14 @@
                 name_tab: "home"
                 selected: True if manager_screens.current == "home" else False
                 on_press:
-                    app.current_webview.go_home()
+                    root.go_home()
 
             UIShellButton:
                 icon: "restart"
                 font_size: plex_14
                 adaptive: [True, True]
                 on_press:
-                    app.current_webview.reload()
+                    root.reload()
 
             CTabHeaderItem:
                 icon: "settings"

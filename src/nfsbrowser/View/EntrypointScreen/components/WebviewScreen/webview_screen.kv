@@ -20,16 +20,20 @@
                 text: f"{root.url}"
                 pos_hint: {"center_y": 0.5}
                 multiline: False
+                input_type: "url"
+                on_text_validate:
+                    app.search(self.text)
 
         ProgressDivider:
+            id: progress_divider
             canvas.after:
                 Color:
-                    rgba: app.transparent if self.progressive_width == self.width else app.interactive
+                    rgba: app.transparent if (root.progress <= 0 or root.progress >= 100) else app.interactive
                 Line:
                     width: dp(1)
                     cap: "square"
-                    points: [self.x, self.y, self.progressive_width, self.y]
-            progressive_width: int(root.progress) * self.width
+                    points: [self.x, self.y, self.x + self.progressive_width, self.y]
+            progressive_width: 0
 
         CBoxLayout:
             id: webview_layout

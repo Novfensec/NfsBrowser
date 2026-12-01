@@ -1,8 +1,8 @@
 import os
 import sys
 
-# if sys.platform == "android":
-#     os.environ["KIVY_GL_BACKEND"] = "gl"
+if sys.platform == "android":
+    os.environ["KIVY_GL_BACKEND"] = "gl"
 
 # from kivy.config import Config
 # Config.set("graphics", "maxfps", "0")
@@ -14,7 +14,11 @@ resource_add_path(os.path.dirname(__file__))
 
 if sys.platform == "android":
     from libs.android.loading import create_loader, remove_loader, _ACTIVE_LOADERS
-
+    from libs.android.permission import (
+        is_permission_granted,
+        request_android_permissions,
+        required_permissions,
+    )
     from libs.android.service_manager import service_manager
 
     create_loader()
@@ -41,6 +45,8 @@ from kivy.resources import resource_add_path
 
 from View.base_screen import BanLayout, LoadingLayout
 from View.components.AgreementLayout import AgreementLayout
+from View.components.ContextMenuModal import ContextMenuModal
+from View.components.DownloadRequestModal import DownloadRequestModal
 
 from Model.application_layer_model import ApplicationLayerModel
 
@@ -74,7 +80,6 @@ class MainScreen(CScreen):
     def __init__(self, **kwargs) -> None:
         super(MainScreen, self).__init__(**kwargs)
 
-
 class NfsBrowser(CarbonApp):
 
     current_webview = ObjectProperty()
@@ -95,6 +100,10 @@ class NfsBrowser(CarbonApp):
         self.notification = None
         self.ban_layout = None
         self.view_model = ApplicationLayerModel()
+        self.download_modal = DownloadRequestModal()
+        self.context_menu_modal = ContextMenuModal()
+        self._active_downloads = set()
+        self._completed_downloads = set()
 
     def on_current_se(self, *args) -> None:
         self.se_source = REFS.get(self.current_se, "")
@@ -147,9 +156,12 @@ class NfsBrowser(CarbonApp):
             self.manager_screens.add_widget(view)
 
     def on_start(self):
-        lt = AgreementLayout()
-        if not os.path.isfile(os.path.join(self.directory, ".accepted")):
+        accepted_path = os.path.join(self.directory, ".accepted")
+        if not os.path.isfile(accepted_path):
+            lt = AgreementLayout()
             Window.add_widget(lt)
+        elif not config_handler.get("permissions_requested", False):
+            Clock.schedule_once(self.request_initial_permissions, 0.2)
 
         self.generate_application_screens()
         self.main_screen.ids.main_layout.add_widget(self.manager_screens)
@@ -168,16 +180,83 @@ class NfsBrowser(CarbonApp):
 
     def on_stop(self, *args) -> None:
         self._running = False
-        if self.current_webview:
-            self.current_webview.destroy_webview()
+        destroyed = set()
+        for webview in list(self.tabs.values()) + (
+            [self.current_webview] if self.current_webview else []
+        ):
+            if webview and id(webview) not in destroyed:
+                destroyed.add(id(webview))
+                webview.destroy_webview()
         if sys.platform == "android":
             service_manager.terminate_pool()
+
+    def open_download_modal(
+        self,
+        url: str,
+        user_agent: str = "",
+        content_disposition: str = "",
+        mimetype: str = "",
+    ) -> None:
+        self.download_modal.configure(
+            url=url,
+            user_agent=user_agent,
+            content_disposition=content_disposition,
+            mime_type=mimetype,
+        )
+        self.download_modal.open()
+
+    def open_context_menu(self, hit_type: int, url: str) -> None:
+        if not url:
+            return
+        self.context_menu_modal.configure(hit_type=hit_type, url=url)
+        self.context_menu_modal.open()
+
+    def handle_download_progress(self, file_name: str, progress: int) -> None:
+        if not file_name:
+            return
+        if progress < 100:
+            self._active_downloads.add(file_name)
+            self._completed_downloads.discard(file_name)
+        elif file_name not in self._completed_downloads:
+            self._active_downloads.discard(file_name)
+            self._completed_downloads.add(file_name)
+            self.notify(
+                title="Download complete",
+                subtitle=file_name,
+                status="Success",
+            )
 
     def accept_agreement(self, *args) -> None:
         with open(
             os.path.join(self.directory, ".accepted"), "w", encoding="utf-8"
         ) as agreement_file:
             agreement_file.write("")
+        Clock.schedule_once(self.request_initial_permissions, 0.2)
+
+    def request_initial_permissions(self, *args) -> None:
+        if sys.platform != "android":
+            return
+        config_handler.update({"permissions_requested": True})
+        if not is_permission_granted(required_permissions):
+            self.request_permissions(
+                required_permissions, callback=self._on_permissions_result
+            )
+
+    def request_permissions(self, permissions=None, callback=None) -> None:
+        if sys.platform == "android":
+            request_android_permissions(permissions, callback=callback)
+        elif callback is not None:
+            target = permissions or []
+            Clock.schedule_once(
+                lambda dt: callback(target, [True] * len(target)), 0
+            )
+
+    def _on_permissions_result(self, permissions, results) -> None:
+        denied = [perm for perm, granted in zip(permissions, results) if not granted]
+        if denied:
+            Logger.warning(f"NfsBrowser: Denied permissions: {denied}")
+        else:
+            Logger.info("NfsBrowser: All requested permissions granted.")
 
     def referrer(self, destination: str = None) -> None:
         if self.manager_screens.current != destination:

@@ -38,6 +38,12 @@ class EntrypointScreenView(BaseScreenView):
 
     def on_key_press(self, window, key, scancode, codepoint, modifier):
         if key == 27:
+            if (
+                self.app.current_webview
+                and self.app.current_webview.is_full_screen()
+            ):
+                self.app.current_webview.exit_full_screen()
+                return True
             if self.manager_screens.current != "entrypoint screen":
                 self.manager_screens.current = "entrypoint screen"
                 return True
@@ -52,6 +58,12 @@ class EntrypointScreenView(BaseScreenView):
                 self.ids.manager_screens.current = "home"
                 return True
         return False
+
+    def set_fullscreen_mode(self, active: bool) -> None:
+        tab_header = self.ids.get("tab_header")
+        if tab_header is not None:
+            tab_header.opacity = 0 if active else 1
+            tab_header.disabled = bool(active)
 
     def go_back(self, *args) -> None:
         Window.release_all_keyboards()

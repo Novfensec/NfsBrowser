@@ -1,0 +1,56 @@
+<ContextMenuModal>:
+    CModalLayout:
+
+        CModalHeader:
+            CModalHeaderLabel:
+                text: "IMAGE" if root.hit_type == 5 else "LINK OPTIONS"
+            CModalHeaderTitle:
+                text: root.url
+                shorten: True
+                shorten_from: "right"
+
+        CModalBody:
+            CBoxLayout:
+                orientation: "vertical"
+                adaptive: [False, True]
+                spacing: dp(8)
+
+                ActiveButtonDark:
+                    text: "Open link"
+                    size_hint_x: 1
+                    disabled: root.hit_type not in (7, 8)
+                    opacity: 1 if root.hit_type in (7, 8) else 0
+                    height: dp(48) if root.hit_type in (7, 8) else 0
+                    on_press:
+                        root.open_link()
+
+                ActiveButtonInfo:
+                    text: "Download"
+                    size_hint_x: 1
+                    on_press:
+                        root.download_target()
+
+                ActiveButtonDark:
+                    text: "Copy URL"
+                    size_hint_x: 1
+                    on_press:
+                        root.copy_link()
+
+                ActiveButtonDark:
+                    text: "Open externally"
+                    size_hint_x: 1
+                    on_press:
+                        root.open_external()
+
+        CModalFooter:
+            CBoxLayout:
+                adaptive: [False, True]
+                padding: dp(16)
+
+                ActiveButtonDark:
+                    text: "Cancel"
+                    size_hint_x: 1
+                    on_press:
+                        root.dismiss()
+
+    CModalCloseButton:

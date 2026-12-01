@@ -1,0 +1,53 @@
+<DownloadRequestModal>:
+    CModalLayout:
+
+        CModalHeader:
+            CModalHeaderLabel:
+                text: "DOWNLOAD REQUEST"
+            CModalHeaderTitle:
+                text: "Download this file?"
+
+        CModalBody:
+            CBoxLayout:
+                orientation: "vertical"
+                adaptive: [False, True]
+                padding: [dp(16), 0]
+                spacing: dp(8)
+
+                CLink:
+                    role: "Large"
+                    on_press:
+                        root.confirm_download()
+                    CLinkText:
+                        text: root.filename or "Download file"
+                    CLinkIcon:
+                        icon: "cloud--download"
+
+                CLabel:
+                    text: root.mimeType if root.mimeType else root.url
+                    style: "helper_text_01"
+                    color: app.text_secondary
+                    adaptive: [False, True]
+                    shorten: True
+                    shorten_from: "right"
+
+        CModalFooter:
+            CGridLayout:
+                cols: 2
+                adaptive: [False, True]
+                spacing: dp(4)
+                padding: dp(16)
+
+                ActiveButtonDark:
+                    text: "Cancel"
+                    size_hint_x: 1
+                    on_press:
+                        root.cancel_download()
+
+                ActiveButtonInfo:
+                    text: "Continue"
+                    size_hint_x: 1
+                    on_press:
+                        root.confirm_download()
+
+    CModalCloseButton:
