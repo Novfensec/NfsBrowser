@@ -5,8 +5,10 @@ from kivy.utils import platform
 logger = logging.getLogger("WakeLocker")
 
 if platform == "android":
+    Build_VERSION = autoclass("android.os.Build$VERSION")
     Context = autoclass("android.content.Context")
     PowerManager = autoclass("android.os.PowerManager")
+    WifiManager = autoclass("android.net.wifi.WifiManager")
 
     PythonService = autoclass("org.kivy.android.PythonService")
     app_context = PythonService.mService
@@ -14,6 +16,8 @@ if platform == "android":
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
         app_context = PythonActivity.mActivity
 else:
+    Build_VERSION = None
+    WifiManager = None
     app_context = None
 
 
@@ -79,6 +83,73 @@ class WakeLocker:
         """Check if the lock is currently active."""
         if self.wake_lock:
             return self.wake_lock.isHeld()
+        return False
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.release()
+
+
+class WifiLocker:
+    """
+    Manages an Android WifiLock so Wi-Fi stays active while streaming in background.
+    """
+
+    def __init__(self, tag="NfsBrowser::WifiLock"):
+        self.tag = tag
+        self.wifi_lock = None
+
+        if platform != "android" or app_context is None or WifiManager is None:
+            logger.warning("Not on Android or context is missing; WifiLock disabled.")
+            return
+
+        try:
+            wifi_manager = cast(
+                WifiManager,
+                app_context.getApplicationContext().getSystemService(
+                    Context.WIFI_SERVICE
+                ),
+            )
+            if wifi_manager is None:
+                return
+
+            if Build_VERSION is not None and Build_VERSION.SDK_INT >= 29:
+                mode = getattr(
+                    WifiManager,
+                    "WIFI_MODE_FULL_LOW_LATENCY",
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                )
+            else:
+                mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+
+            self.wifi_lock = wifi_manager.createWifiLock(mode, self.tag)
+            self.wifi_lock.setReferenceCounted(False)
+        except Exception as e:
+            logger.error(f"Failed to initialize WifiLock '{self.tag}': {e}")
+            self.wifi_lock = None
+
+    def acquire(self):
+        if self.wifi_lock and not self.wifi_lock.isHeld():
+            try:
+                self.wifi_lock.acquire()
+                logger.debug(f"WifiLock '{self.tag}' acquired.")
+            except Exception as e:
+                logger.error(f"Failed to acquire WifiLock '{self.tag}': {e}")
+
+    def release(self):
+        if self.wifi_lock and self.wifi_lock.isHeld():
+            try:
+                self.wifi_lock.release()
+                logger.debug(f"WifiLock '{self.tag}' released.")
+            except Exception as e:
+                logger.error(f"Failed to release WifiLock '{self.tag}': {e}")
+
+    def is_held(self):
+        if self.wifi_lock:
+            return bool(self.wifi_lock.isHeld())
         return False
 
     def __enter__(self):

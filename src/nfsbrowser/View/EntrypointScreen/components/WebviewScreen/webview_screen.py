@@ -60,6 +60,9 @@ class WebviewScreen(BaseScreenView):
             on_fullscreen_enter=self._on_fullscreen_enter,
             on_fullscreen_exit=self._on_fullscreen_exit,
             on_context_menu=self._on_context_menu,
+            on_permission_request=self._on_permission_request,
+            on_permission_result=self._on_permission_result,
+            on_permission_request_canceled=self._on_permission_request_canceled,
         )
 
     def _on_webview_progress(self, instance, progress: int) -> None:
@@ -106,6 +109,26 @@ class WebviewScreen(BaseScreenView):
 
     def _on_context_menu(self, instance, hit_type: int, extra: str) -> None:
         self.app.open_context_menu(hit_type, extra)
+
+    def _on_permission_request(
+        self, instance, request_id: int, origin: str, resources: list[str]
+    ) -> None:
+        self.app.open_permission_modal(request_id, origin, resources)
+
+    def _on_permission_result(
+        self,
+        instance,
+        request_id: int,
+        origin: str,
+        granted_resources: list[str],
+        denied_resources: list[str],
+    ) -> None:
+        self.app.handle_permission_result(
+            request_id, origin, granted_resources, denied_resources
+        )
+
+    def _on_permission_request_canceled(self, instance, request_id: int) -> None:
+        self.app.cancel_permission_request(request_id)
 
     def on_url(self, *args) -> None:
         if self.url == "about:blank":

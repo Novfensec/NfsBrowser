@@ -1,0 +1,72 @@
+<PermissionRequestModal>:
+    CModalLayout:
+
+        CModalHeader:
+            CModalHeaderLabel:
+                text: "PERMISSION REQUEST"
+            CModalHeaderTitle:
+                text: f"{root.origin_label} wants to use:"
+                shorten: True
+                shorten_from: "right"
+
+        CModalBody:
+            CBoxLayout:
+                orientation: "vertical"
+                adaptive: [False, True]
+                padding: [dp(16), 0]
+                spacing: dp(12)
+
+                CBoxLayout:
+                    adaptive: [False, True]
+                    spacing: dp(12)
+
+                    CIcon:
+                        icon: "security"
+                        font_size: sp(24)
+                        color: app.interactive
+                        pos_hint: {"center_y": 0.5}
+
+                    CLabel:
+                        text: root.resources_text
+                        style: "body_01"
+                        color: app.text_primary
+                        adaptive: [False, True]
+                        pos_hint: {"center_y": 0.5}
+
+                CBoxLayout:
+                    adaptive: [False, True]
+                    spacing: dp(12)
+                    padding: [0, dp(4)]
+
+                    CCheckbox:
+                        id: remember_checkbox
+                        size: dp(24), dp(24)
+                        on_active:
+                            root.remember_choice = self.active
+
+                    CLabel:
+                        text: "Remember this decision"
+                        style: "body_02"
+                        color: app.text_secondary
+                        pos_hint: {"center_y": 0.5}
+
+        CModalFooter:
+            CGridLayout:
+                cols: 2
+                adaptive: [False, True]
+                spacing: dp(4)
+                padding: dp(16)
+
+                ActiveButtonDark:
+                    text: "Deny"
+                    size_hint_x: 1
+                    on_press:
+                        root.deny()
+
+                ActiveButtonInfo:
+                    text: "Allow"
+                    size_hint_x: 1
+                    on_press:
+                        root.allow()
+
+    CModalCloseButton:
