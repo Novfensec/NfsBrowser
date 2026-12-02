@@ -55,7 +55,6 @@ Because Kivy uses SDL2 (whose `DummyEdit` breaks Android IME composition and sug
 
 ```text
 .java/
-  com/novfensec/embeddedwebview/NfsWebview.java   # Local override for nfswebview Java layer
   com/novfensec/nfsbrowser/MediaPlaybackService.java
   com/novfensec/nfsbrowser/MediaSessionBridge.java
   org/novfensec/android/KeyboardProxy.java        # Native IME bridge for Kivy NativeTextInput
