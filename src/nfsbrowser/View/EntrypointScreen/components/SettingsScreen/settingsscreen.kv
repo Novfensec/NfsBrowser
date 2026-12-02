@@ -16,7 +16,11 @@
                 pos_hint: {"center_y": 0.5}
 
             CToggle:
+                id: notifications_toggle
                 pos_hint: {"center_y": 0.5}
+                active: app.notifications_enabled
+                on_press:
+                    app.set_notifications_enabled(not app.notifications_enabled, toggle=self)
 
         RoundedBoxLayout:
             adaptive: [False, True]

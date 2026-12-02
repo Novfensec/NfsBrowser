@@ -16,11 +16,14 @@
                 fit_mode: "cover"
                 pos_hint: {"center_y": 0.5}
 
-            FixedTextInput:
-                text: f"{root.url}"
+            NativeTextInput:
+                id: url_input
+                text: f"{root.url}"[:self.max_length] if self.max_length else f"{root.url}"
+                max_length: 128
                 pos_hint: {"center_y": 0.5}
                 multiline: False
                 input_type: "url"
+                keyboard_suggestions: True
                 on_text_validate:
                     app.search(self.text)
 

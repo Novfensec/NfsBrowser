@@ -16,31 +16,15 @@ if sys.platform == "android":
     Build_VERSION = autoclass("android.os.Build$VERSION")
     sdk_int = Build_VERSION.SDK_INT
 
-    required_permissions = [
-        Permission.ACCESS_COARSE_LOCATION,
-        Permission.ACCESS_FINE_LOCATION,
-        Permission.CAMERA,
-        Permission.RECORD_AUDIO,
-    ]
-
     if sdk_int >= 33:
-        required_permissions.extend(
-            [
-                Permission.POST_NOTIFICATIONS,
-                Permission.READ_MEDIA_IMAGES,
-                Permission.READ_MEDIA_VIDEO,
-                Permission.READ_MEDIA_AUDIO,
-            ]
-        )
+        startup_permissions = [Permission.POST_NOTIFICATIONS]
     else:
-        required_permissions.extend(
-            [
-                Permission.READ_EXTERNAL_STORAGE,
-                Permission.WRITE_EXTERNAL_STORAGE,
-            ]
-        )
+        startup_permissions = []
+
+    required_permissions = list(startup_permissions)
 else:
     sdk_int = 0
+    startup_permissions = []
     required_permissions = []
 
     def run_on_ui_thread(func):

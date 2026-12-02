@@ -1,11 +1,49 @@
 import os
 import sys
 
-if sys.platform == "android":
+from kivy.utils import platform as _platform
+
+if _platform == "android":
     os.environ["KIVY_GL_BACKEND"] = "gl"
 
-# from kivy.config import Config
-# Config.set("graphics", "maxfps", "0")
+    def _patch_window_sdl():
+        try:
+            from kivy.core.window.window_sdl2 import WindowSDL
+
+            _orig_request = WindowSDL.request_keyboard
+            _orig_release = WindowSDL.release_keyboard
+
+            def _patched_request(
+                self, callback, target, input_type="text", keyboard_suggestions=True
+            ):
+                # Call the WindowBase layer (builds the Keyboard object)
+                # but NOT the SDL show_keyboard call.
+                from kivy.core.window import WindowBase
+
+                kb = WindowBase.request_keyboard(
+                    self, callback, target, input_type, keyboard_suggestions
+                )
+                self._sdl_keyboard = kb
+                return kb
+
+            def _patched_release(self, *largs):
+                from kivy.core.window import WindowBase
+
+                WindowBase.release_keyboard(self, *largs)
+                self._sdl_keyboard = None
+                return True
+
+            WindowSDL.request_keyboard = _patched_request
+            WindowSDL.release_keyboard = _patched_release
+        except Exception as e:
+            import logging
+
+            logging.warning("NativeTextInput: SDL patch failed: %s", e)
+
+    _patch_window_sdl()
+
+from kivy.config import Config
+Config.set("graphics", "maxfps", "0")
 
 from kivy.resources import resource_add_path
 
@@ -18,16 +56,14 @@ if sys.platform == "android":
     from libs.android.notification import (
         cancel_music_notification,
         create_notification_channel,
-        eval_webview_js_with_result,
         set_media_action_handler,
         show_music_notification,
         unregister_media_receiver,
-        update_media_playback_state,
     )
     from libs.android.permission import (
         is_permission_granted,
         request_android_permissions,
-        required_permissions,
+        startup_permissions,
     )
     from libs.android.service_manager import service_manager
     from libs.android.wakelocker import WakeLocker, WifiLocker
@@ -42,7 +78,6 @@ import registers
 
 os.environ["devicetype"] = "mobile"
 
-import json
 import weakref
 import webbrowser
 import re
@@ -56,7 +91,7 @@ from carbonkivy.utils import update_system_ui
 from kivy.clock import Clock, mainthread
 from kivy.core.window import Window
 from kivy.logger import Logger
-from kivy.properties import ObjectProperty, DictProperty, StringProperty
+from kivy.properties import BooleanProperty, ObjectProperty, DictProperty, StringProperty
 from kivy.resources import resource_add_path
 
 from View.base_screen import BanLayout, LoadingLayout
@@ -110,9 +145,14 @@ class NfsBrowser(CarbonApp):
 
     se_source = StringProperty()
 
+    notifications_enabled = BooleanProperty(True)
+
     def __init__(self, *args, **kwargs):
         self.defaults = False
         self.theme = config_handler.get("theme", "White")
+        self.notifications_enabled = bool(
+            config_handler.get("notifications_enabled", True)
+        )
         super(NfsBrowser, self).__init__(*args, **kwargs)
         self.load_all_kv_files(os.path.join(self.directory, "View"))
         self.manager_screens = UI()
@@ -131,12 +171,6 @@ class NfsBrowser(CarbonApp):
         self._background_playback_active = False
         self._background_media_playing = False
         self._texture_updates_paused = False
-        self._media_sync_event = None
-        self._media_position_ms = 0
-        self._media_duration_ms = -1
-        self._media_title_override = ""
-        self._media_artist_override = ""
-        self._media_meta_state = None
         self._wake_locker = (
             WakeLocker(tag="NfsBrowser::MusicWakeLock", level="partial")
             if sys.platform == "android"
@@ -150,6 +184,16 @@ class NfsBrowser(CarbonApp):
         if sys.platform == "android":
             create_notification_channel()
             set_media_action_handler(self._on_media_notification_action)
+        Window.bind(on_restore=self._on_window_restore)
+        if _platform == "android":
+            config_handler.set_filepath(os.path.join(self.user_data_dir, "config.json"))
+            self.notifications_enabled = bool(
+                config_handler.get("notifications_enabled", True)
+            )
+
+    def _get_accepted_path(self) -> str:
+        base_dir = self.user_data_dir if _platform == "android" else self.directory
+        return os.path.join(base_dir, ".accepted")
 
     def on_current_se(self, *args) -> None:
         self.se_source = REFS.get(self.current_se, "")
@@ -202,7 +246,7 @@ class NfsBrowser(CarbonApp):
             self.manager_screens.add_widget(view)
 
     def on_start(self):
-        accepted_path = os.path.join(self.directory, ".accepted")
+        accepted_path = self._get_accepted_path()
         if not os.path.isfile(accepted_path):
             lt = AgreementLayout()
             Window.add_widget(lt)
@@ -234,6 +278,26 @@ class NfsBrowser(CarbonApp):
             Logger.warning(f"NfsBrowser: Failed to query AudioManager: {e}")
         return False
 
+    def _force_webview_redraw(self, webview=None) -> None:
+        target = webview or self.current_webview
+        if not target or self._texture_updates_paused:
+            return
+        if sys.platform == "android" and getattr(target, "native_webview", None):
+            try:
+                target.update_gl_surface()
+            except Exception as e:
+                Logger.warning(f"NfsBrowser: update_gl_surface failed on resume: {e}")
+            if hasattr(target, "_rebind_texture"):
+                target._rebind_texture(0)
+        for attr in ("oes_binder", "fbo", "canvas"):
+            obj = getattr(target, attr, None)
+            if obj is not None:
+                obj.ask_update()
+
+    def _on_window_restore(self, *args) -> None:
+        if not self._texture_updates_paused and self.current_webview:
+            self._force_webview_redraw(self.current_webview)
+
     def _set_webview_texture_updates(self, enabled: bool) -> None:
         webview = self.current_webview
         if not webview:
@@ -243,13 +307,15 @@ class NfsBrowser(CarbonApp):
         if frame_listener is not None and not getattr(
             webview, "_nfs_frame_gate_installed", False
         ):
-            orig_callback = frame_listener.callback
+            orig_update = webview.update_gl_surface
 
             def _gated_frame_callback(dt=None):
                 if not self._texture_updates_paused:
-                    orig_callback(dt)
+                    orig_update(dt)
 
+            webview.update_gl_surface = _gated_frame_callback
             frame_listener.callback = _gated_frame_callback
+            frame_listener._trigger = Clock.create_trigger(_gated_frame_callback, -1)
             webview._nfs_frame_gate_installed = True
 
         if sys.platform != "android" or not getattr(webview, "native_webview", None):
@@ -258,9 +324,16 @@ class NfsBrowser(CarbonApp):
         if enabled:
             if frame_listener is not None:
                 webview.native_webview.setOnFrameReadyListener(frame_listener)
-            Clock.schedule_once(webview.update_gl_surface, 0)
+            if hasattr(webview.native_webview, "refreshAfterResume"):
+                webview.native_webview.refreshAfterResume()
+            for delay in (0, 0.05, 0.25):
+                Clock.schedule_once(
+                    lambda dt, wv=webview: self._force_webview_redraw(wv), delay
+                )
         else:
             if frame_listener is not None:
+                if getattr(frame_listener, "_trigger", None) is not None:
+                    Clock.unschedule(frame_listener._trigger)
                 Clock.unschedule(frame_listener.callback)
             Clock.unschedule(webview.update_gl_surface)
             webview.native_webview.setOnFrameReadyListener(None)
@@ -278,13 +351,7 @@ class NfsBrowser(CarbonApp):
                 self._wifi_locker.release()
 
     def _release_background_playback_resources(self) -> None:
-        self._stop_media_sync()
         self._set_background_locks(False)
-        self._media_position_ms = 0
-        self._media_duration_ms = -1
-        self._media_title_override = ""
-        self._media_artist_override = ""
-        self._media_meta_state = None
         if sys.platform == "android":
             cancel_music_notification()
 
@@ -296,9 +363,8 @@ class NfsBrowser(CarbonApp):
             if clean_host.startswith(prefix):
                 clean_host = clean_host[len(prefix) :]
         site_label = clean_host.split(".")[0].capitalize() if "." in clean_host else host
-        default_title = f"{site_label} is playing media" if site_label else "Playing media"
-        title = self._media_title_override or default_title
-        artist = self._media_artist_override or host
+        title = f"{site_label} is playing media" if site_label else "Playing media"
+        artist = host
 
         icon_path = None
         try:
@@ -312,183 +378,41 @@ class NfsBrowser(CarbonApp):
         return title, artist, icon_path
 
     def _refresh_music_notification(self) -> None:
-        if sys.platform != "android":
+        if sys.platform != "android" or not self.notifications_enabled:
             return
         title, artist, icon_path = self._get_media_notification_info()
-        self._media_meta_state = (
-            title,
-            artist,
-            self._media_duration_ms,
-            self._background_media_playing,
+        native_wv = (
+            getattr(self.current_webview, "native_webview", None)
+            if self.current_webview
+            else None
         )
         show_music_notification(
             title=title,
             artist=artist,
             icon_path=icon_path,
             is_playing=self._background_media_playing,
-            position_ms=self._media_position_ms,
-            duration_ms=self._media_duration_ms,
+            native_webview=native_wv,
         )
-
-    def _start_media_sync(self) -> None:
-        self._stop_media_sync()
-        Clock.schedule_once(self._sync_background_media_state, 0.15)
-        self._media_sync_event = Clock.schedule_interval(
-            self._sync_background_media_state, 2.0
-        )
-
-    def _stop_media_sync(self) -> None:
-        if self._media_sync_event is not None:
-            self._media_sync_event.cancel()
-            self._media_sync_event = None
-
-    def _sync_background_media_state(self, *args) -> None:
-        if not self._background_playback_active or sys.platform != "android":
-            return
-        webview = self.current_webview
-        if not webview or not getattr(webview, "native_webview", None):
-            return
-        script = (
-            "(function(){"
-            "var list=Array.from(document.querySelectorAll('video,audio'));"
-            "var active=list.find(function(m){return !m.paused&&!m.ended;})"
-            "||list.find(function(m){return (isFinite(m.duration)&&m.duration>0)||m.currentTime>0;})"
-            "||list[0];"
-            "var ms=(navigator.mediaSession&&navigator.mediaSession.metadata)?navigator.mediaSession.metadata:null;"
-            "var title=(ms&&ms.title)?String(ms.title):(document.title||'');"
-            "var artist=(ms&&ms.artist)?String(ms.artist):'';"
-            "var pos=(active&&isFinite(active.currentTime))?Math.round(active.currentTime*1000):0;"
-            "var dur=(active&&isFinite(active.duration)&&active.duration>0)?Math.round(active.duration*1000):-1;"
-            "var playing=active?(!active.paused&&!active.ended):false;"
-            "return JSON.stringify({title:title,artist:artist,pos:pos,dur:dur,playing:playing});"
-            "})();"
-        )
-        eval_webview_js_with_result(
-            webview.native_webview, script, self._on_media_state_js_result
-        )
-
-    def _on_media_state_js_result(self, raw_result: str | None) -> None:
-        if not self._background_playback_active or not raw_result:
-            return
-        try:
-            data = json.loads(raw_result)
-            if isinstance(data, str):
-                data = json.loads(data)
-            if not isinstance(data, dict):
-                return
-        except Exception:
-            return
-
-        new_title = str(data.get("title") or "").strip()
-        new_artist = str(data.get("artist") or "").strip()
-        pos_ms = max(0, int(data.get("pos") or 0))
-        dur_val = data.get("dur")
-        dur_ms = int(dur_val) if dur_val is not None and int(dur_val) > 0 else -1
-        is_playing = bool(data.get("playing", self._background_media_playing))
-
-        self._media_position_ms = pos_ms
-        self._media_duration_ms = dur_ms
-        if new_title:
-            self._media_title_override = new_title
-        if new_artist:
-            self._media_artist_override = new_artist
-        self._background_media_playing = is_playing
-        self._set_background_locks(is_playing)
-
-        title, artist, icon_path = self._get_media_notification_info()
-        next_meta_state = (title, artist, dur_ms, is_playing)
-        if next_meta_state != self._media_meta_state:
-            self._refresh_music_notification()
-        else:
-            update_media_playback_state(
-                position_ms=pos_ms,
-                duration_ms=dur_ms,
-                is_playing=is_playing,
-            )
-
-    def _control_webview_media(self, command: str, value: int = -1) -> None:
-        webview = self.current_webview
-        if not webview:
-            return
-        if command == "play":
-            js = (
-                "(function(){document.querySelectorAll('video,audio').forEach("
-                "function(m){try{m.play();}catch(e){}});})();"
-            )
-        elif command == "pause":
-            js = (
-                "(function(){document.querySelectorAll('video,audio').forEach("
-                "function(m){try{m.pause();}catch(e){}});})();"
-            )
-        elif command == "seek":
-            seconds = max(0.0, float(value) / 1000.0)
-            js = (
-                f"(function(){{var list=Array.from(document.querySelectorAll('video,audio'));"
-                f"var active=list.find(function(m){{return !m.paused&&!m.ended;}})||list[0];"
-                f"if(active){{active.currentTime={seconds:.3f};}}}})();"
-            )
-        elif command == "next":
-            js = (
-                "(function(){var b=document.querySelector("
-                "'.ytp-next-button,[aria-label*=\"Next\" i],[title*=\"Next\" i],button[class*=\"next\" i]');"
-                "if(b){b.click();return;}"
-                "document.querySelectorAll('video,audio').forEach(function(m){"
-                "if(!isNaN(m.duration)){m.currentTime=Math.min(m.duration,m.currentTime+10);"
-                "}else{m.currentTime+=10;}});})();"
-            )
-        elif command == "prev":
-            js = (
-                "(function(){var b=document.querySelector("
-                "'.ytp-prev-button,[aria-label*=\"Previous\" i],[title*=\"Previous\" i],button[class*=\"prev\" i]');"
-                "if(b){b.click();return;}"
-                "document.querySelectorAll('video,audio').forEach(function(m){"
-                "m.currentTime=Math.max(0,m.currentTime-10);});})();"
-            )
-        else:
-            return
-        webview.eval_js(js)
 
     def _on_media_notification_action(self, action: str, value: int = -1) -> None:
-        if action == "toggle":
-            action = "pause" if self._background_media_playing else "play"
-
-        if action == "play":
+        if action in ("play", "sync_playing"):
             self._background_media_playing = True
             self._set_background_locks(True)
-            self._control_webview_media("play")
-            self._refresh_music_notification()
-            Clock.schedule_once(self._sync_background_media_state, 0.35)
-        elif action == "pause":
+        elif action in ("pause", "sync_paused"):
             self._background_media_playing = False
-            self._control_webview_media("pause")
             self._set_background_locks(False)
-            self._refresh_music_notification()
-        elif action == "seek" and value >= 0:
-            self._media_position_ms = int(value)
-            self._control_webview_media("seek", value)
-            if sys.platform == "android":
-                update_media_playback_state(
-                    position_ms=self._media_position_ms,
-                    duration_ms=self._media_duration_ms,
-                    is_playing=self._background_media_playing,
-                )
-            Clock.schedule_once(self._sync_background_media_state, 0.35)
-        elif action in ("next", "prev"):
-            self._control_webview_media(action)
-            Clock.schedule_once(self._sync_background_media_state, 0.5)
         elif action == "stop":
             self._background_media_playing = False
             self._background_playback_active = False
-            self._control_webview_media("pause")
-            self._release_background_playback_resources()
+            self._set_background_locks(False)
 
     def on_resume(self):
-        self._release_background_playback_resources()
+        was_bg_playback = self._background_playback_active
+        self._background_playback_active = False
         self._background_media_playing = False
-        if self._background_playback_active:
-            self._background_playback_active = False
-            self._set_webview_texture_updates(True)
-        elif self.current_webview:
+        self._release_background_playback_resources()
+        self._set_webview_texture_updates(True)
+        if not was_bg_playback and self.current_webview:
             self.current_webview.resume_webview()
         return super().on_resume()
 
@@ -496,15 +420,9 @@ class NfsBrowser(CarbonApp):
         if self._is_music_playing():
             self._background_playback_active = True
             self._background_media_playing = True
-            self._media_position_ms = 0
-            self._media_duration_ms = -1
-            self._media_title_override = ""
-            self._media_artist_override = ""
-            self._media_meta_state = None
             self._set_webview_texture_updates(False)
             self._set_background_locks(True)
             self._refresh_music_notification()
-            self._start_media_sync()
         else:
             self._background_playback_active = False
             self._background_media_playing = False
@@ -619,9 +537,9 @@ class NfsBrowser(CarbonApp):
             )
 
     def accept_agreement(self, *args) -> None:
-        with open(
-            os.path.join(self.directory, ".accepted"), "w", encoding="utf-8"
-        ) as agreement_file:
+        accepted_path = self._get_accepted_path()
+        os.makedirs(os.path.dirname(accepted_path), exist_ok=True)
+        with open(accepted_path, "w", encoding="utf-8") as agreement_file:
             agreement_file.write("")
         Clock.schedule_once(self.request_initial_permissions, 0.2)
 
@@ -629,9 +547,9 @@ class NfsBrowser(CarbonApp):
         if sys.platform != "android":
             return
         config_handler.update({"permissions_requested": True})
-        if not is_permission_granted(required_permissions):
+        if startup_permissions and not is_permission_granted(startup_permissions):
             self.request_permissions(
-                required_permissions, callback=self._on_permissions_result
+                startup_permissions, callback=self._on_permissions_result
             )
 
     def request_permissions(self, permissions=None, callback=None) -> None:
@@ -647,8 +565,56 @@ class NfsBrowser(CarbonApp):
         denied = [perm for perm, granted in zip(permissions, results) if not granted]
         if denied:
             Logger.warning(f"NfsBrowser: Denied permissions: {denied}")
+            if any("POST_NOTIFICATIONS" in perm for perm in denied):
+                self.notifications_enabled = False
+                config_handler.update({"notifications_enabled": False})
         else:
             Logger.info("NfsBrowser: All requested permissions granted.")
+
+    def sync_notifications_state(self) -> bool:
+        enabled = bool(config_handler.get("notifications_enabled", True))
+        if sys.platform == "android" and startup_permissions:
+            if not is_permission_granted(startup_permissions):
+                enabled = False
+        self.notifications_enabled = enabled
+        return enabled
+
+    def set_notifications_enabled(self, enabled: bool, toggle=None) -> None:
+        target_state = bool(enabled)
+        if not target_state:
+            self.notifications_enabled = False
+            config_handler.update({"notifications_enabled": False})
+            if sys.platform == "android":
+                cancel_music_notification()
+            if toggle is not None:
+                toggle.active = False
+            return
+
+        if (
+            sys.platform == "android"
+            and startup_permissions
+            and not is_permission_granted(startup_permissions)
+        ):
+            def _after_notif_permission(_perms, results):
+                granted = bool(results) and all(results)
+                self.notifications_enabled = granted
+                config_handler.update({"notifications_enabled": granted})
+                if toggle is not None:
+                    toggle.active = granted
+                if not granted:
+                    self.notify(
+                        title="Notifications disabled",
+                        subtitle="Allow notification permission in system settings.",
+                        status="Warning",
+                    )
+
+            self.request_permissions(startup_permissions, callback=_after_notif_permission)
+            return
+
+        self.notifications_enabled = True
+        config_handler.update({"notifications_enabled": True})
+        if toggle is not None:
+            toggle.active = True
 
     def referrer(self, destination: str = None) -> None:
         if self.manager_screens.current != destination:

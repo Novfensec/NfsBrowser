@@ -47,16 +47,22 @@ class EntrypointScreenView(BaseScreenView):
             if self.manager_screens.current != "entrypoint screen":
                 self.manager_screens.current = "entrypoint screen"
                 return True
-            elif (
-                self.app.current_webview
-                and self.app.current_webview.can_go_back()
-                and self.ids.manager_screens.get_screen("webview").url != "about:blank"
-            ):
-                self.go_back()
-                return True
-            elif self.ids.manager_screens.current != "home":
-                self.ids.manager_screens.current = "home"
-                return True
+            inner_manager = self.ids.get("manager_screens")
+            if inner_manager is not None:
+                if inner_manager.current == "webview":
+                    webview_screen = inner_manager.get_screen("webview")
+                    if (
+                        self.app.current_webview
+                        and self.app.current_webview.can_go_back()
+                        and webview_screen.url != "about:blank"
+                    ):
+                        self.go_back()
+                        return True
+                    inner_manager.current = "home"
+                    return True
+                if inner_manager.current != "home":
+                    inner_manager.current = "home"
+                    return True
         return False
 
     def set_fullscreen_mode(self, active: bool) -> None:
@@ -65,8 +71,14 @@ class EntrypointScreenView(BaseScreenView):
             tab_header.opacity = 0 if active else 1
             tab_header.disabled = bool(active)
 
-    def go_back(self, *args) -> None:
+    def _dismiss_keyboards(self) -> None:
         Window.release_all_keyboards()
+        native_wv = getattr(self.app.current_webview, "native_webview", None)
+        if platform == "android" and native_wv is not None:
+            native_wv.hideKeyboardNative()
+
+    def go_back(self, *args) -> None:
+        self._dismiss_keyboards()
         Clock.schedule_once(self._execute_safe_go_back, 0.15)
 
     def _execute_safe_go_back(self, dt) -> None:
@@ -74,7 +86,7 @@ class EntrypointScreenView(BaseScreenView):
             self.app.current_webview.go_back()
 
     def go_forward(self, *args) -> None:
-        Window.release_all_keyboards()
+        self._dismiss_keyboards()
         Clock.schedule_once(self._execute_safe_go_forward, 0.15)
 
     def _execute_safe_go_forward(self, dt) -> None:
@@ -82,7 +94,7 @@ class EntrypointScreenView(BaseScreenView):
             self.app.current_webview.go_forward()
 
     def go_home(self, *args) -> None:
-        Window.release_all_keyboards()
+        self._dismiss_keyboards()
         Clock.schedule_once(self._execute_safe_go_home, 0.15)
 
     def _execute_safe_go_home(self, dt) -> None:
@@ -90,7 +102,7 @@ class EntrypointScreenView(BaseScreenView):
             self.app.current_webview.go_home()
 
     def reload(self, *args) -> None:
-        Window.release_all_keyboards()
+        self._dismiss_keyboards()
         Clock.schedule_once(self._execute_safe_reload, 0.15)
 
     def _execute_safe_reload(self, dt) -> None:

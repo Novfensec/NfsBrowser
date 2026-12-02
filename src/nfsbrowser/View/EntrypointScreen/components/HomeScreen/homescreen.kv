@@ -42,7 +42,7 @@
                 on_press:
                     root.se_dropdown.visibility = self.focus
 
-            FixedTextInput:
+            NativeTextInput:
                 id: search_input
                 -baseline_color: app.transparent
                 size_hint_x: None
@@ -54,6 +54,7 @@
                 hint_text: "Search"
                 font_size: sp(14)
                 input_type: "url"
+                keyboard_suggestions: True
                 on_text_validate:
                     app.search(self.text)
                     root.manager_screens.current = "webview" if len(self.text.replace(" ", "").strip()) >= 1 else None

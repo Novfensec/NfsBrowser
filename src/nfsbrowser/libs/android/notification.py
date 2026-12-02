@@ -3,7 +3,6 @@ import sys
 import traceback
 from typing import Callable
 
-from kivy.clock import Clock
 from kivy.logger import Logger
 
 DEFAULT_CHANNEL_ID = "ch1"
@@ -79,8 +78,8 @@ if sys.platform == "android":
         def onMediaAction(self, action, value):
             act = str(action) if action else ""
             val = int(value)
-            if act:
-                Clock.schedule_once(lambda dt: self.handler(act, val), 0)
+            if act and self.handler is not None:
+                self.handler(act, val)
 
     class _JsResultCallback(PythonJavaClass):
         __javainterfaces__ = ["com/novfensec/nfsbrowser/MediaSessionBridge$JsResultListener"]
@@ -92,12 +91,9 @@ if sys.platform == "android":
 
         @java_method("(Ljava/lang/String;)V")
         def onJsResult(self, result):
-            def _deliver(dt):
-                _pending_js_callbacks.discard(self)
-                if self.callback is not None:
-                    self.callback(result)
-
-            Clock.schedule_once(_deliver, 0)
+            _pending_js_callbacks.discard(self)
+            if self.callback is not None:
+                self.callback(result)
 
     class _MediaReceiverCallback(PythonJavaClass):
         __javainterfaces__ = ["org/kivy/android/GenericBroadcastReceiverCallback"]
@@ -131,7 +127,10 @@ if sys.platform == "android":
                     mapped = "stop"
                 else:
                     return
-                Clock.schedule_once(lambda dt: self.handler(mapped), 0)
+                if MediaSessionBridge is not None:
+                    MediaSessionBridge.handleAction(mapped, -1)
+                elif self.handler is not None:
+                    self.handler(mapped, -1)
                 return
 
             action_map = {
@@ -143,7 +142,10 @@ if sys.platform == "android":
             }
             mapped = action_map.get(action)
             if mapped:
-                Clock.schedule_once(lambda dt: self.handler(mapped), 0)
+                if MediaSessionBridge is not None:
+                    MediaSessionBridge.handleAction(mapped, -1)
+                elif self.handler is not None:
+                    self.handler(mapped, -1)
 
 else:
     service = None
@@ -446,6 +448,7 @@ def show_music_notification(
     is_playing: bool = True,
     position_ms: int = 0,
     duration_ms: int = -1,
+    native_webview=None,
 ) -> None:
     """Display or update a Chrome-style MediaStyle notification backed by MediaSession."""
     if sys.platform != "android" or service is None:
@@ -458,6 +461,22 @@ def show_music_notification(
             return
 
         artwork = _load_artwork(icon_path)
+
+        if MediaSessionBridge is not None:
+            global _media_session_callback
+            _media_session_callback = _MediaSessionCallback(_dispatch_media_action)
+            MediaSessionBridge.startTracking(
+                service,
+                session,
+                native_webview,
+                title or "Playing media",
+                artist or "Nfs Browser",
+                artwork,
+                _get_small_icon_id(),
+                bool(is_playing),
+                _media_session_callback,
+            )
+            return
 
         meta_builder = MediaMetadataBuilder()
         meta_builder.putString(MediaMetadata.METADATA_KEY_TITLE, title or "Playing media")
@@ -546,6 +565,8 @@ def cancel_music_notification() -> None:
     if sys.platform != "android" or service is None:
         return
     try:
+        if MediaSessionBridge is not None:
+            MediaSessionBridge.stopTracking()
         if MediaPlaybackService is not None:
             MediaPlaybackService.stopServiceSafe(service)
         manager = _get_notification_manager()
