@@ -3,6 +3,8 @@ name = "nfsbrowser"
 version = "0.1.0"
 description = "NfsBrowser is a browser application."
 readme = "README.md"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [
     { name = "Kartavya Shukla", email = "novfensec@protonmail.com" }
 ]
